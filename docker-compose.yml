@@ -1,0 +1,173 @@
+# docker-compose.yml — Foreman PM Bot production stack
+#
+# Deploys:
+#   - n8n (workflow orchestrator, Telegram webhook receiver)
+#   - PostgreSQL 16 (state store: Users / Projects / Updates / Media)
+#   - FFmpeg sidecar (audio extraction from video notes / regular videos)
+#   - Caddy (optional reverse proxy for HTTPS, public Telegram webhook)
+#
+# Quick start:
+#   1. cp .env.example .env  &&  fill in real values
+#   2. docker compose pull
+#   3. docker compose up -d
+#   4. Wait ~30s for n8n first-boot, then open http://localhost:5678
+#   5. Complete n8n owner setup wizard
+#   6. Import workflows/workflows/foreman-ingestion.json + foreman-reporting.json
+#   7. Set Telegram webhook: https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://YOUR.DOMAIN/webhook/telegram
+#
+# Production checklist:
+#   - [ ] Replace caddy domain in Caddyfile
+#   - [ ] Use real secrets in .env (never commit)
+#   - [ ] Run `docker compose run --rm postgres-init` once to seed schema
+#   - [ ] Configure reverse DNS for Telegram webhook domain
+
+name: foreman-pm-bot
+
+services:
+  # ────────────────────────────────────────────────────────────────
+  # PostgreSQL 16 — state store for all bot data
+  # ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: foreman-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-foreman}
+      POSTGRES_USER: ${POSTGRES_USER:-foreman}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required in .env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-foreman} -d ${POSTGRES_DB:-foreman}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - foreman-net
+    # No host port exposure — only n8n (and ffmpeg indirectly) needs DB access
+    # Uncomment if you need psql from host:
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+
+  # ────────────────────────────────────────────────────────────────
+  # n8n — workflow orchestrator
+  # Telegram webhook receiver + DB queries + LLM calls
+  # ────────────────────────────────────────────────────────────────
+  n8n:
+    image: n8nio/n8n:1.108.2
+    container_name: foreman-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # ── Core n8n ──
+      N8N_HOST: ${N8N_HOST:-0.0.0.0}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-https}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:?N8N_WEBHOOK_URL required in .env (e.g. https://bot.example.com)}
+      GENERIC_TIMEZONE: Europe/Kyiv
+      N8N_DEFAULT_LOCALE: uk
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_METRICS: "false"
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"  # 7 days
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+
+      # ── Database (PostgreSQL) ──
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-foreman}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-foreman}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?required in .env}
+
+      # ── Telegram ──
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?required in .env}
+
+      # ── OpenAI ──
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?required in .env}
+
+      # ── Foreman role binding ──
+      FOREMAN_TELEGRAM_ID: ${FOREMAN_TELEGRAM_ID:?required in .env}
+
+      # ── FFmpeg sidecar (called via docker exec) ──
+      FFMPEG_SERVICE: ffmpeg
+
+      # ── Temp video staging directory (mounted volume) ──
+      VIDEO_TMP_DIR: /tmp/foreman-videos
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - foreman-video-tmp:/tmp/foreman-videos
+      # Mount workflows dir for read-only access (so n8n can read FFmpeg paths)
+      - ./workflows:/workflows:ro
+    networks:
+      - foreman-net
+    # n8n listens on 5678 internally; Caddy handles external HTTPS
+    # Uncomment to expose for direct testing without Caddy:
+    # ports:
+    #   - "127.0.0.1:5678:5678"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # ────────────────────────────────────────────────────────────────
+  # FFmpeg sidecar — audio extraction for video_notes / regular_video
+  # Called from n8n via: docker exec foreman-ffmpeg ffmpeg -i /in/file -vn -ac 1 ...
+  # ────────────────────────────────────────────────────────────────
+  ffmpeg:
+    image: jrottenberg/ffmpeg:7.1-alpine
+    container_name: foreman-ffmpeg
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "while true; do sleep 3600; done"]
+    volumes:
+      - foreman-video-tmp:/work
+    networks:
+      - foreman-net
+    # No exposed ports — called only via docker exec
+
+  # ────────────────────────────────────────────────────────────────
+  # Caddy — HTTPS reverse proxy for Telegram webhook
+  # Optional but strongly recommended for production
+  # ────────────────────────────────────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    container_name: foreman-caddy
+    restart: unless-stopped
+    depends_on:
+      n8n:
+        condition: service_healthy
+    environment:
+      ACME_AGREE: "true"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - foreman-net
+
+volumes:
+  postgres-data:
+    name: foreman-postgres-data
+  n8n-data:
+    name: foreman-n8n-data
+  foreman-video-tmp:
+    name: foreman-video-tmp
+  caddy-data:
+    name: foreman-caddy-data
+  caddy-config:
+    name: foreman-caddy-config
+
+networks:
+  foreman-net:
+    name: foreman-net
+    driver: bridge

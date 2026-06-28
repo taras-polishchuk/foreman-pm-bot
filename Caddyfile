@@ -1,0 +1,23 @@
+# Caddyfile — Foreman PM Bot reverse proxy
+#
+# Provides automatic HTTPS via Let's Encrypt.
+# Telegram requires HTTPS for webhook URLs.
+#
+# Replace CHANGE_ME.example.com with your actual domain
+# (DNS A record must point to your VPS IP first).
+
+CHANGE_ME.example.com {
+    reverse_proxy foreman-n8n:5678 {
+        flush_interval -1
+    }
+
+    # Telegram can send large webhook payloads (up to 25MB regular videos)
+    client_max_body_size 100M
+
+    encode zstd gzip
+}
+
+# Optional: redirect bare domain to www (uncomment + adjust)
+# www.CHANGE_ME.example.com {
+#     redir https://CHANGE_ME.example.com{uri} permanent
+# }

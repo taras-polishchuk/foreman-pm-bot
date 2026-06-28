@@ -1,0 +1,767 @@
+{
+  "name": "Foreman Client Reporting",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram-callback",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "tg_callback_webhook",
+      "name": "Telegram Callback Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "telegram-callback"
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "query": "SELECT id, role, telegram_id FROM \"Users\" WHERE telegram_id = {{$json.body.callback_query ? $json.body.callback_query.from.id : $json.body.message.from.id}}::bigint",
+        "options": {}
+      },
+      "id": "pg_check_role",
+      "name": "PG: Check Role",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "PG_CREDS_ID",
+          "name": "Foreman Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.role}}",
+                    "rightValue": "client",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "isClient"
+            }
+          ]
+        }
+      },
+      "id": "if_client",
+      "name": "If Client",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/answerCallbackQuery",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"callback_query_id\": \"{{$json.body.callback_query.id}}\",\n  \"text\": \"Ця функція доступна тільки клієнтам.\"\n}",
+        "options": {}
+      },
+      "id": "tg_answer_not_client",
+      "name": "TG: Answer (not client)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        450
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": {{$json.telegram_id || $json.body.callback_query.from.id}},\n  \"text\": \"Вітаю! Я бот для звітів з вашого будівельного обʼєкта. Оберіть дію та період:\",\n  \"reply_markup\": {\n    \"inline_keyboard\": [\n      [{\"text\": \"📊 Отримати звіт (сьогодні)\",   \"callback_data\": \"report:1d\"}, {\"text\": \"📊 Отримати звіт (3 дні)\", \"callback_data\": \"report:3d\"}],\n      [{\"text\": \"📊 Отримати звіт (тиждень)\",   \"callback_data\": \"report:7d\"}],\n      [{\"text\": \"📷 Медіа (сьогодні)\",          \"callback_data\": \"media:1d\"},   {\"text\": \"📷 Медіа (3 дні)\",       \"callback_data\": \"media:3d\"}],\n      [{\"text\": \"📷 Медіа (тиждень)\",          \"callback_data\": \"media:7d\"}]\n    ]\n  }\n}",
+        "options": {}
+      },
+      "id": "tg_send_menu",
+      "name": "TG: Send Menu",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/answerCallbackQuery",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"callback_query_id\": \"{{$json.body.callback_query.id}}\"\n}",
+        "options": {}
+      },
+      "id": "tg_answer_menu",
+      "name": "TG: Answer Callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.body.callback_query.data.startsWith('report:')}}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.body.callback_query.data.startsWith('media:')}}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "media"
+            }
+          ]
+        }
+      },
+      "id": "switch_action",
+      "name": "Switch: Action Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "query": "=SELECT id, raw_text, message_type, timestamp FROM \"Updates\" WHERE project_id = (SELECT id FROM \"Projects\" WHERE client_telegram_id = {{$json.body.callback_query.from.id}}::bigint AND closed_at IS NULL ORDER BY created_at DESC LIMIT 1) AND timestamp >= NOW() - ($1 || ' days')::interval ORDER BY timestamp ASC",
+        "additionalFields": {
+          "queryReplacement": "={{$json.body.callback_query.data.split(':')[1].replace('d', '')}}"
+        },
+        "options": {}
+      },
+      "id": "pg_fetch_updates",
+      "name": "PG: Fetch Updates",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1700,
+        100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "PG_CREDS_ID",
+          "name": "Foreman Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.length || ($json[0] ? $json.length : 0)}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if_updates_exist",
+      "name": "If Updates Exist",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1940,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": {{$json.body.callback_query.from.id}},\n  \"text\": \"За обраний період оновлень не було.\"\n}",
+        "options": {}
+      },
+      "id": "tg_send_no_updates",
+      "name": "TG: No Updates Msg",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2180,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const updates = $input.all().map(item => item.json);\nconst periods = { '1d': 'сьогодні', '3d': 'останні 3 дні', '7d': 'цей тиждень' };\nconst cb = $('PG: Fetch Updates').item.json.body.callback_query.data;\nconst period = periods[cb.split(':')[1]] || cb;\nconst lines = updates.map(u => `- [${new Date(u.timestamp).toLocaleString('uk-UA')}] (${u.message_type}): ${u.raw_text || '(порожньо)'}`).join('\\n');\nconst prompt = `Сформуй короткий структурований звіт українською мовою для клієнта будівельного обʼєкта за період: ${period}.\\n\\nСирі записи від бригадира:\\n${lines}\\n\\nЗвіт має містити:\\n1. Заголовок: період і назва проєкту (якщо є).\\n2. Короткий підсумок (2-4 речення).\\n3. Список ключових подій у хронологічному порядку.\\n4. Якщо є ризики/затримки — виділити окремо.\\n\\nФормат — лаконічний, професійний, без зайвої \"води\".`;\nreturn [{ json: { prompt, period, chat_id: $('PG: Fetch Updates').item.json.body.callback_query.from.id } }];"
+      },
+      "id": "code_build_prompt",
+      "name": "Code: Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Ти — асистент, який формує короткі структуровані звіти для клієнтів будівельних обʼєктів. Лаконічний, професійний тон."
+            },
+            {
+              "role": "user",
+              "content": "={{$json.prompt}}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 1000,
+          "temperature": 0.3
+        }
+      },
+      "id": "openai_summarize",
+      "name": "OpenAI: Summarize",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        2660,
+        100
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDS_ID",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": {{$json.chat_id || $('Code: Build Prompt').item.json.chat_id}},\n  \"text\": {{$json.message?.content || $json.text || $json.content || ''}},\n  \"parse_mode\": \"Markdown\"\n}",
+        "options": {}
+      },
+      "id": "tg_send_report",
+      "name": "TG: Send Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2900,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "query": "=SELECT m.telegram_file_id, m.media_type, m.captured_at FROM Media m JOIN Updates u ON m.update_id = u.id JOIN Projects p ON u.project_id = p.id WHERE p.client_telegram_id = {{$json.body.callback_query.from.id}}::bigint AND p.closed_at IS NULL AND m.captured_at >= NOW() - ($1 || ' days')::interval ORDER BY m.captured_at ASC",
+        "additionalFields": {
+          "queryReplacement": "={{$json.body.callback_query.data.split(':')[1].replace('d', '')}}"
+        },
+        "options": {}
+      },
+      "id": "pg_fetch_media",
+      "name": "PG: Fetch Media",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1700,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "PG_CREDS_ID",
+          "name": "Foreman Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.length || ($json[0] ? $json.length : 0)}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if_media_exist",
+      "name": "If Media Exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": {{$json.body.callback_query.from.id}},\n  \"text\": \"За обраний період медіа не було.\"\n}",
+        "options": {}
+      },
+      "id": "tg_send_no_media",
+      "name": "TG: No Media Msg",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2180,
+        450
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Group media by type and prepare batches for Telegram\n// Telegram limits: sendMediaGroup max 10 items, mixed types not allowed in one group\n// Strategy: split into batches of 10 photos OR send each video/voice separately\nconst media = $input.all().map(item => item.json);\nconst chatId = $('PG: Fetch Media').item.json.body.callback_query.from.id;\n\n// Group photos (max 10 per call)\nconst photos = media.filter(m => m.media_type === 'photo');\nconst videoNotes = media.filter(m => m.media_type === 'video_note');\nconst voices = media.filter(m => m.media_type === 'voice');\nconst videos = media.filter(m => m.media_type === 'regular_video');\n\nconst batches = [];\n\n// Photos: batches of 10\nfor (let i = 0; i < photos.length; i += 10) {\n    const slice = photos.slice(i, i + 10);\n    batches.push({\n        chat_id: chatId,\n        method: 'sendMediaGroup',\n        body: { media: slice.map(p => ({ type: 'photo', media: p.telegram_file_id })) }\n    });\n}\n\n// Video notes: each one separate (sendVideoNote)\nfor (const vn of videoNotes) {\n    batches.push({\n        chat_id: chatId,\n        method: 'sendVideoNote',\n        body: { video_note: vn.telegram_file_id }\n    });\n}\n\n// Voices: each one separate (sendVoice)\nfor (const v of voices) {\n    batches.push({\n        chat_id: chatId,\n        method: 'sendVoice',\n        body: { voice: v.telegram_file_id }\n    });\n}\n\n// Regular videos: each one separate (sendVideo)\nfor (const vd of videos) {\n    batches.push({\n        chat_id: chatId,\n        method: 'sendVideo',\n        body: { video: vd.telegram_file_id }\n    });\n}\n\nreturn batches.map(b => ({ json: { ...b, bot_token: $env.TELEGRAM_BOT_TOKEN } }));"
+      },
+      "id": "code_batch_media",
+      "name": "Code: Batch Media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{$json.bot_token}}/{{$json.method}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{JSON.stringify($json.body)}}",
+        "options": {}
+      },
+      "id": "tg_send_media_batches",
+      "name": "TG: Send Media Batches",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true}"
+      },
+      "id": "respond_ok",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        3140,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Callback Webhook": {
+      "main": [
+        [
+          {
+            "node": "PG: Check Role",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Check Role": {
+      "main": [
+        [
+          {
+            "node": "If Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Client": {
+      "main": [
+        [
+          {
+            "node": "TG: Send Menu",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TG: Answer (not client)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: Send Menu": {
+      "main": [
+        [
+          {
+            "node": "TG: Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: Answer (not client)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: Answer Callback": {
+      "main": [
+        [
+          {
+            "node": "Switch: Action Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch: Action Type": {
+      "main": [
+        [
+          {
+            "node": "PG: Fetch Updates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG: Fetch Media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Fetch Updates": {
+      "main": [
+        [
+          {
+            "node": "If Updates Exist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Updates Exist": {
+      "main": [
+        [
+          {
+            "node": "Code: Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TG: No Updates Msg",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "OpenAI: Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI: Summarize": {
+      "main": [
+        [
+          {
+            "node": "TG: Send Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: Send Report": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: No Updates Msg": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Fetch Media": {
+      "main": [
+        [
+          {
+            "node": "If Media Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Media Exists": {
+      "main": [
+        [
+          {
+            "node": "Code: Batch Media",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TG: No Media Msg",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Batch Media": {
+      "main": [
+        [
+          {
+            "node": "TG: Send Media Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: Send Media Batches": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG: No Media Msg": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecutions": "false",
+    "saveDataErrorExecutions": "all",
+    "timezone": "Europe/Kyiv",
+    "executionTimeout": 120
+  },
+  "tags": [
+    {
+      "name": "foreman"
+    },
+    {
+      "name": "reporting"
+    },
+    {
+      "name": "client"
+    }
+  ]
+}

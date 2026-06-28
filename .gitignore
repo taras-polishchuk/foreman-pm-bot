@@ -1,0 +1,25 @@
+# Secrets — NEVER commit
+.env
+.env.local
+.env.production
+*.key
+*.pem
+*.crt
+
+# Local data
+/tmp/
+data/
+postgres-data/
+n8n-data/
+
+# Editor
+.vscode/
+.idea/
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+Thumbs.db

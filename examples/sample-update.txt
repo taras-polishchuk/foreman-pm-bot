@@ -1,0 +1,13 @@
+Sample foreman text update — used for testing the ingestion pipeline.
+
+Test scenario: foreman sends this via Telegram bot.
+
+Expected flow:
+1. Workflow 1 receives webhook → PG lookup confirms foreman role
+2. Switch routes to "text" branch (no photo/voice/video)
+3. PG: Insert Update (text) saves raw_text + project_id
+4. Respond 200 OK to Telegram
+
+To verify in DB after sending:
+docker compose exec postgres psql -U foreman -d foreman -c \
+  "SELECT id, project_id, message_type, raw_text, timestamp FROM \"Updates\" ORDER BY id DESC LIMIT 1;"
